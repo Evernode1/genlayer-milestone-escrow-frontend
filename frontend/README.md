@@ -11,7 +11,13 @@ npm install
 npm run dev
 ```
 
-Open the printed URL, connect MetaMask (the app adds/switches to GenLayer Studionet, chain 61999), and fund the account with GEN from the Studio faucet/accounts page.
+Open the printed URL and connect a wallet, then fund the account with GEN from the Studio faucet/accounts page. Three ways to connect (SkillProof pattern):
+
+- **Create a built-in wallet** — a fresh key generated in the browser, stored AES-GCM-encrypted (PBKDF2) in `localStorage` under a password. Testnets only.
+- **Import a private key** — an existing testnet key, encrypted the same way.
+- **Browser wallet** — any EVM wallet discovered via EIP-6963; the app asks it to switch to GenLayer Studionet (chain 61999), adding the chain if needed. On a phone with no injected wallet, deep links open the page inside MetaMask / Coinbase / Trust.
+
+A locked built-in wallet is restored on reload ("Unlock 0x…"); a browser wallet reconnects silently. The account pill opens an Account modal (address + copy, GEN balance, connected-with, show/copy private key for built-in wallets, lock / disconnect / forget).
 
 ## What each screen does
 
@@ -32,11 +38,13 @@ Open the printed URL, connect MetaMask (the app adds/switches to GenLayer Studio
 
 ```
 frontend/src/
-  App.jsx              shell: wallet, data loading, tabs/hash routing, transaction runner, activity log
-  genlayer.js          client, wei helpers, read/write wrappers, Studionet switch helper, error text
+  App.jsx              shell: data loading, tabs/hash routing, transaction runner, activity log
+  genlayer.js          clients (reader / injected / private-key), wei helpers, read/write wrappers, chain switch
+  wallet.js            built-in wallet vault (AES-GCM + PBKDF2), EIP-6963 discovery, wallet deep links
+  useWallet.js         wallet state machine: none / burner-locked / burner-unlocked / injected
   format.js            status labels, date and address helpers
   main.jsx             entry point with an error boundary
-  components/          Rail, Home, Detail, Create, Stats, Reputation, Admin
+  components/          Wallet, Rail, Home, Detail, Create, Stats, Reputation, Admin
 ```
 
 ## Features beyond the basics
@@ -45,7 +53,7 @@ frontend/src/
 - Role- and state-aware actions: every milestone action appears only in the states where the contract allows it, with a hint naming the wallet that can perform it.
 - Loading, empty and error states, paused banner, and a recent-activity list with transaction hashes.
 - Error boundary so a rendering problem shows a reload screen instead of a blank page.
-- Light and dark themes, keyboard focus styles, reduced-motion friendly.
+- SkillProof dark design system (deep `#0d0e14` panels, beacon violet `#a98bff`, mist text; Bricolage Grotesque / Instrument Sans / JetBrains Mono), keyboard focus styles, reduced-motion friendly.
 
 ## Safety in the UI
 

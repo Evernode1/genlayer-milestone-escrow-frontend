@@ -1,11 +1,16 @@
-import { createClient } from "genlayer-js";
+import { createAccount, createClient } from "genlayer-js";
 import { studionet, localnet, testnetAsimov } from "genlayer-js/chains";
 import { TransactionStatus } from "genlayer-js/types";
+import { withProviderAsWindowEthereum } from "./wallet.js";
 
 export const ADDRESS = import.meta.env.VITE_CONTRACT_ADDRESS || "";
 const NET = import.meta.env.VITE_GENLAYER_NETWORK || "studionet";
 export const NETWORK = NET;
+// No RPC endpoint override: the chain definition from genlayer-js/chains is
+// used as-is (a custom endpoint here caused "Failed to fetch" reads).
 const chain = { studionet, localnet, testnetAsimov }[NET] || studionet;
+export const CHAIN_ID = chain.id; // 61999 on Studionet
+export const CHAIN_NAME = NET === "studionet" ? "GenLayer Studionet" : chain.name;
 const GEN = 10n ** 18n;
 
 // Money is always BigInt wei, never floats.
@@ -37,33 +42,58 @@ const reader = createClient({ chain });
 export const read = async (functionName, args = []) =>
   plain(await reader.readContract({ address: ADDRESS, functionName, args }));
 
-// Ask the browser wallet to switch to (or add) GenLayer Studionet, chain 61999.
-export async function ensureStudionet() {
-  if (!window.ethereum || NET !== "studionet") return;
+export async function getBalanceWei(address) {
+  if (!address) return null;
+  return reader.getBalance({ address });
+}
+
+// Ask a browser wallet to switch to GenLayer Studionet (chain 61999),
+// adding the chain first when the wallet does not know it yet.
+export async function ensureChain(provider) {
+  if (!provider || NET !== "studionet") return;
+  const chainIdHex = "0x" + CHAIN_ID.toString(16); // 0xf22f
   try {
-    await window.ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0xf22f" }] });
+    await provider.request({ method: "wallet_switchEthereumChain", params: [{ chainId: chainIdHex }] });
   } catch (e) {
-    if (e?.code !== 4902) return; // user rejected or wallet quirk: client.connect below still tries
-    await window.ethereum.request({
+    if (e?.code !== 4902) throw e; // user rejected, or wallet quirk
+    await provider.request({
       method: "wallet_addEthereumChain",
       params: [{
-        chainId: "0xf22f",
+        chainId: chainIdHex,
         chainName: "GenLayer Studionet",
         nativeCurrency: { name: "GEN", symbol: "GEN", decimals: 18 },
-        rpcUrls: ["https://studio.genlayer.com/api"],
-        blockExplorerUrls: ["https://studio.genlayer.com"],
+        rpcUrls: chain.rpcUrls.default.http,
+        blockExplorerUrls: [chain.blockExplorers?.default?.url].filter(Boolean),
       }],
     });
+    await provider.request({ method: "wallet_switchEthereumChain", params: [{ chainId: chainIdHex }] });
   }
 }
 
-export async function connectWallet() {
-  if (!window.ethereum) throw new Error("No wallet found. Install MetaMask and reload.");
-  const [account] = await window.ethereum.request({ method: "eth_requestAccounts" });
-  await ensureStudionet();
-  const client = createClient({ chain, account });
-  try { await client.connect(NET); } catch { /* network may already be added */ }
-  return { account, client };
+export async function providerChainId(provider) {
+  try {
+    const id = await provider.request({ method: "eth_chainId" });
+    const n = typeof id === "number" ? id : parseInt(String(id), String(id).startsWith("0x") ? 16 : 10);
+    return Number.isFinite(n) ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+// Writes signed by a browser wallet: genlayer-js routes eth_* calls through
+// the given EIP-1193 provider. client.connect() runs the MetaMask Snap
+// handshake against window.ethereum, so swap in the chosen provider for it.
+export async function clientForInjected(provider, account) {
+  const client = createClient({ chain, account, provider });
+  try {
+    await withProviderAsWindowEthereum(provider, () => client.connect(NET));
+  } catch { /* snap unavailable / non-MetaMask wallet: plain EVM signing still applies */ }
+  return client;
+}
+
+// Writes signed locally by the built-in wallet's private key.
+export function clientForPrivateKey(privateKey) {
+  return createClient({ chain, account: createAccount(privateKey) });
 }
 
 export async function write(client, functionName, args = [], value = 0n) {

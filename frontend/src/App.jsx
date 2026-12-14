@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { ADDRESS, NETWORK, connectWallet, errText, fromWei, read, short } from "./genlayer.js";
+import { ADDRESS, NETWORK, errText, fromWei, read, short } from "./genlayer.js";
 import { AGREEMENT_FILTERS, LABEL, same } from "./format.js";
+import useWallet from "./useWallet.js";
+import Wallet from "./components/Wallet.jsx";
 import Rail from "./components/Rail.jsx";
 import Detail from "./components/Detail.jsx";
 import Create from "./components/Create.jsx";
@@ -18,7 +20,7 @@ const parseHash = () => {
 };
 
 export default function App() {
-  const [wallet, setWallet] = useState(null);       // { account, client }
+  const wallet = useWallet();                       // built-in or browser wallet
   const [stats, setStats] = useState(null);
   const [cfg, setCfg] = useState(null);
   const [list, setList] = useState([]);             // [{ agreement, milestones }]
@@ -61,22 +63,31 @@ export default function App() {
   const sel = list.find(({ agreement }) => String(agreement.id) === String(selId)) || null;
 
   async function run(label, fn) {
-    if (!wallet) return setMsg({ ok: false, text: "Connect your wallet first." });
+    if (!wallet.client) return setMsg({ ok: false, text: wallet.mode === "burner-locked" ? "Unlock your wallet first." : "Connect your wallet first." });
     setBusy(label); setMsg(null);
     const note = (ok, hash) => setLog((l) => [{ label, ok, hash, at: Date.now() }, ...l].slice(0, 8));
-    try { const hash = await fn(wallet.client); note(true, hash); setMsg({ ok: true, text: `${label} confirmed.` }); await refresh(); }
+    try { const hash = await fn(wallet.client); note(true, hash); setMsg({ ok: true, text: `${label} confirmed.` }); await refresh(); wallet.refreshBalance(); }
     catch (e) { note(false); setMsg({ ok: false, text: `${label} failed: ${errText(e)}` }); }
     finally { setBusy(""); }
   }
-  const connect = async () => { try { setWallet(await connectWallet()); } catch (e) { setMsg({ ok: false, text: e.message }); } };
-
   if (!ADDRESS) return <main className="wrap"><h1>VerdictEscrow</h1><p className="err">Set VITE_CONTRACT_ADDRESS in frontend/.env and restart.</p></main>;
 
   return (
     <main className="wrap">
       <header className="top">
-        <div><h1>VerdictEscrow</h1><p className="sub">Milestone escrow judged by GenLayer validators, paid in GEN.</p></div>
-        {wallet ? <span className="pill">{short(me)}{isOwner && " (owner)"}</span> : <button onClick={connect}>Connect wallet</button>}
+        <div className="brand">
+          <span className="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 3v3" /><path d="M5 21h14" /><path d="M12 6v15" />
+              <path d="M12 6 5 8l-2 6a3.5 3.5 0 0 0 7 0L8 8" /><path d="m12 6 7 2 2 6a3.5 3.5 0 0 1-7 0l2-6" />
+            </svg>
+          </span>
+          <div>
+            <h1>VerdictEscrow</h1>
+            <p className="sub">Milestone escrow judged by GenLayer validators, paid in GEN.</p>
+          </div>
+        </div>
+        <Wallet wallet={wallet} isOwner={isOwner} />
       </header>
 
       {stats?.paused && <p className="banner">The contract is paused. You can still finalize judged milestones and cancel unsubmitted ones, so escrowed funds are never trapped.</p>}
