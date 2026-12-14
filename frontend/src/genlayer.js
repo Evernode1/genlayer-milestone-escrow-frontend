@@ -6,9 +6,43 @@ import { withProviderAsWindowEthereum } from "./wallet.js";
 export const ADDRESS = import.meta.env.VITE_CONTRACT_ADDRESS || "";
 const NET = import.meta.env.VITE_GENLAYER_NETWORK || "studionet";
 export const NETWORK = NET;
-// No RPC endpoint override: the chain definition from genlayer-js/chains is
-// used as-is (a custom endpoint here caused "Failed to fetch" reads).
-const chain = { studionet, localnet, testnetAsimov }[NET] || studionet;
+const baseChain = { studionet, localnet, testnetAsimov }[NET] || studionet;
+// Studionet JSON-RPC (same endpoint SkillProof uses). Browsers on some
+// networks/ad-blockers cannot reach studio.genlayer.com directly
+// ("An unknown RPC error occurred" / "Failed to fetch"), so the app talks
+// to a same-origin Vercel proxy (/api/rpc) first and falls back to the
+// direct endpoint. The proxy forwards to DIRECT_RPC server-side.
+export const DIRECT_RPC = baseChain.rpcUrls.default.http[0];
+export const PROXY_RPC =
+  typeof window !== "undefined" && NET === "studionet"
+    ? window.location.origin + "/api/rpc"
+    : DIRECT_RPC;
+// Clone the chain per client: genlayer-js mutates chain.rpcUrls when an
+// endpoint is set, and the imported chain object must stay pristine.
+const chainFor = (endpoint) => ({
+  ...baseChain,
+  rpcUrls: { default: { http: [endpoint] } },
+});
+const chain = chainFor(PROXY_RPC);
+const makeClient = (opts = {}) =>
+  createClient({ chain: chainFor(PROXY_RPC), ...opts });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Run fn against the proxy client, retrying, then the direct endpoint.
+async function withFallback(fn) {
+  let lastErr;
+  for (const endpoint of [PROXY_RPC, DIRECT_RPC]) {
+    if (endpoint === DIRECT_RPC && PROXY_RPC === DIRECT_RPC) break;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await fn(createClient({ chain: chainFor(endpoint) }));
+      } catch (e) {
+        lastErr = e;
+        await sleep(600 * (attempt + 1));
+      }
+    }
+  }
+  throw lastErr;
+}
 export const CHAIN_ID = chain.id; // 61999 on Studionet
 export const CHAIN_NAME = NET === "studionet" ? "GenLayer Studionet" : chain.name;
 const GEN = 10n ** 18n;
@@ -38,13 +72,12 @@ export const plain = (x) => {
     : typeof x === "bigint" ? x.toString() : x;
 };
 
-const reader = createClient({ chain });
 export const read = async (functionName, args = []) =>
-  plain(await reader.readContract({ address: ADDRESS, functionName, args }));
+  plain(await withFallback((c) => c.readContract({ address: ADDRESS, functionName, args })));
 
 export async function getBalanceWei(address) {
   if (!address) return null;
-  return reader.getBalance({ address });
+  return withFallback((c) => c.getBalance({ address }));
 }
 
 // Ask a browser wallet to switch to GenLayer Studionet (chain 61999),
@@ -62,7 +95,7 @@ export async function ensureChain(provider) {
         chainId: chainIdHex,
         chainName: "GenLayer Studionet",
         nativeCurrency: { name: "GEN", symbol: "GEN", decimals: 18 },
-        rpcUrls: chain.rpcUrls.default.http,
+        rpcUrls: [DIRECT_RPC],
         blockExplorerUrls: [chain.blockExplorers?.default?.url].filter(Boolean),
       }],
     });
@@ -84,7 +117,7 @@ export async function providerChainId(provider) {
 // the given EIP-1193 provider. client.connect() runs the MetaMask Snap
 // handshake against window.ethereum, so swap in the chosen provider for it.
 export async function clientForInjected(provider, account) {
-  const client = createClient({ chain, account, provider });
+  const client = makeClient({ account, provider });
   try {
     await withProviderAsWindowEthereum(provider, () => client.connect(NET));
   } catch { /* snap unavailable / non-MetaMask wallet: plain EVM signing still applies */ }
@@ -93,7 +126,7 @@ export async function clientForInjected(provider, account) {
 
 // Writes signed locally by the built-in wallet's private key.
 export function clientForPrivateKey(privateKey) {
-  return createClient({ chain, account: createAccount(privateKey) });
+  return makeClient({ account: createAccount(privateKey) });
 }
 
 export async function write(client, functionName, args = [], value = 0n) {
