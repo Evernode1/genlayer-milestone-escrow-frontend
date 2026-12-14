@@ -2,6 +2,19 @@
 from genlayer import *
 import json
 
+# Sending GEN to a normal wallet (EOA) is an external message and must go
+# through the EVM contract interface, even though the recipient is not a
+# contract. gl.get_contract_at(...).emit_transfer is for Intelligent
+# Contracts only and fails consensus for EOA recipients on Studionet.
+@gl.evm.contract_interface
+class _Wallet:
+    class View:
+        pass
+
+    class Write:
+        pass
+
+
 # =============================================================================
 # VerdictEscrow — rubric-judged, multi-agreement milestone escrow
 # =============================================================================
@@ -605,7 +618,7 @@ class VerdictEscrow(gl.Contract):
 
     def _transfer(self, to: Address, value: int) -> None:
         if value > 0:
-            gl.get_contract_at(to).emit_transfer(value=u256(value))
+            _Wallet(to).emit_transfer(value=u256(value))
 
     # -- owner: pause only; pause never traps funds --------------------------
 
@@ -625,7 +638,7 @@ class VerdictEscrow(gl.Contract):
 
     @gl.public.write
     def create_agreement(self, freelancer: str, title: str,
-                         description: str) -> u256:
+                         description: str) -> int:
         """Create an agreement; the caller is the client. Returns its id."""
         self._require_not_paused()
         client = gl.message.sender_address
@@ -646,18 +659,18 @@ class VerdictEscrow(gl.Contract):
         self._save_agreement(record)
         self.next_agreement_id = self.next_agreement_id + u256(1)
         self.agreement_count = self.agreement_count + u256(1)
-        return u256(record["id"])
+        return int(record["id"])
 
     @gl.public.write
-    def add_milestone(self, agreement_id: u256, title: str, spec: str,
-                      amount: u256, rubric_json: str) -> u256:
+    def add_milestone(self, agreement_id: int, title: str, spec: str,
+                      amount: int, rubric_json: str) -> int:
         """Add a milestone with a locked spec + weighted rubric. Client only.
 
         The rubric is validated here and becomes immutable for this
         milestone; there is deliberately no edit method.
         """
         self._require_not_paused()
-        agreement = self._load_agreement(agreement_id)
+        agreement = self._load_agreement(u256(agreement_id))
         if gl.message.sender_address != Address(agreement["client"]):
             _fail("only the client can add milestones")
         if agreement["status"] not in ("open", "active"):
@@ -703,13 +716,13 @@ class VerdictEscrow(gl.Contract):
         self._save_agreement(agreement)
         self.next_milestone_id = self.next_milestone_id + u256(1)
         self.milestone_count = self.milestone_count + u256(1)
-        return u256(record["id"])
+        return int(record["id"])
 
     @gl.public.write.payable
-    def fund_milestone(self, milestone_id: u256) -> None:
+    def fund_milestone(self, milestone_id: int) -> None:
         """Fund a draft milestone with exactly its stated amount."""
         self._require_not_paused()
-        milestone = self._load_milestone(milestone_id)
+        milestone = self._load_milestone(u256(milestone_id))
         agreement = self._load_agreement(u256(milestone["agreement_id"]))
         if gl.message.sender_address != Address(agreement["client"]):
             _fail("only the client can fund")
@@ -727,7 +740,7 @@ class VerdictEscrow(gl.Contract):
             int(milestone["amount"]))
 
     @gl.public.write
-    def cancel_milestone(self, milestone_id: u256) -> None:
+    def cancel_milestone(self, milestone_id: int) -> None:
         """Cancel before submission; any escrow refunds to the client.
 
         Either party may cancel a draft/funded milestone (client withdraws,
@@ -735,7 +748,7 @@ class VerdictEscrow(gl.Contract):
         is the only exit, so work already delivered cannot be rug-pulled.
         Not blocked by pause — cancelling only ever returns funds.
         """
-        milestone = self._load_milestone(milestone_id)
+        milestone = self._load_milestone(u256(milestone_id))
         agreement = self._load_agreement(u256(milestone["agreement_id"]))
         sender = gl.message.sender_address
         if sender not in (Address(agreement["client"]),
@@ -751,9 +764,9 @@ class VerdictEscrow(gl.Contract):
         self._refresh_agreement(agreement["id"])
 
     @gl.public.write
-    def cancel_agreement(self, agreement_id: u256) -> None:
+    def cancel_agreement(self, agreement_id: int) -> None:
         """Client cancels an agreement with no submitted/settled milestone."""
-        agreement = self._load_agreement(agreement_id)
+        agreement = self._load_agreement(u256(agreement_id))
         if gl.message.sender_address != Address(agreement["client"]):
             _fail("only the client can cancel the agreement")
         if agreement["status"] in ("completed", "cancelled"):
@@ -776,11 +789,11 @@ class VerdictEscrow(gl.Contract):
     # -- evidence --------------------------------------------------------------
 
     @gl.public.write
-    def submit_evidence(self, milestone_id: u256, evidence_urls_json: str,
+    def submit_evidence(self, milestone_id: int, evidence_urls_json: str,
                         evidence_note: str) -> None:
         """Freelancer submits (or, pre-judgement, updates) evidence URLs."""
         self._require_not_paused()
-        milestone = self._load_milestone(milestone_id)
+        milestone = self._load_milestone(u256(milestone_id))
         agreement = self._load_agreement(u256(milestone["agreement_id"]))
         if gl.message.sender_address != Address(agreement["freelancer"]):
             _fail("only the freelancer can submit evidence")
@@ -930,14 +943,14 @@ class VerdictEscrow(gl.Contract):
             criteria)
 
     @gl.public.write
-    def judge(self, milestone_id: u256) -> None:
+    def judge(self, milestone_id: int) -> None:
         """Judge a submitted milestone. Anyone may call (keeper-friendly).
 
         The verdict is recorded but funds stay escrowed for the appeal
         window; see accept_verdict / appeal / finalize.
         """
         self._require_not_paused()
-        milestone = self._load_milestone(milestone_id)
+        milestone = self._load_milestone(u256(milestone_id))
         if milestone["status"] != "submitted":
             _fail("milestone is not awaiting judgement")
         agreement = self._load_agreement(u256(milestone["agreement_id"]))
@@ -955,9 +968,9 @@ class VerdictEscrow(gl.Contract):
         self._save_milestone(milestone)
 
     @gl.public.write
-    def accept_verdict(self, milestone_id: u256) -> None:
+    def accept_verdict(self, milestone_id: int) -> None:
         """A party waives their appeal right. Both waivers unlock finalize."""
-        milestone = self._load_milestone(milestone_id)
+        milestone = self._load_milestone(u256(milestone_id))
         agreement = self._load_agreement(u256(milestone["agreement_id"]))
         if milestone["status"] != "judged":
             _fail("no verdict awaiting acceptance")
@@ -971,10 +984,10 @@ class VerdictEscrow(gl.Contract):
         self._save_milestone(milestone)
 
     @gl.public.write.payable
-    def appeal(self, milestone_id: u256, reason: str) -> None:
+    def appeal(self, milestone_id: int, reason: str) -> None:
         """Appeal a verdict once, posting a bond of exactly 5% of amount."""
         self._require_not_paused()
-        milestone = self._load_milestone(milestone_id)
+        milestone = self._load_milestone(u256(milestone_id))
         agreement = self._load_agreement(u256(milestone["agreement_id"]))
         if milestone["status"] != "judged":
             _fail("only a judged milestone can be appealed")
@@ -1002,7 +1015,7 @@ class VerdictEscrow(gl.Contract):
         self.appeal_count = self.appeal_count + u256(1)
 
     @gl.public.write
-    def rejudge(self, milestone_id: u256) -> None:
+    def rejudge(self, milestone_id: int) -> None:
         """Fresh jury re-scores an appealed milestone from the same evidence.
 
         The new verdict is final (no second appeal). Bond disposition is
@@ -1010,7 +1023,7 @@ class VerdictEscrow(gl.Contract):
         only if the score moved >= 5 points in their favour.
         """
         self._require_not_paused()
-        milestone = self._load_milestone(milestone_id)
+        milestone = self._load_milestone(u256(milestone_id))
         if milestone["status"] != "appealed":
             _fail("milestone is not awaiting re-judgement")
         agreement = self._load_agreement(u256(milestone["agreement_id"]))
@@ -1030,14 +1043,14 @@ class VerdictEscrow(gl.Contract):
         self._save_milestone(milestone)
 
     @gl.public.write
-    def finalize(self, milestone_id: u256) -> None:
+    def finalize(self, milestone_id: int) -> None:
         """Settle escrow proportionally to the final score. Anyone may call.
 
         Allowed from final_judged immediately, or from judged once both
         parties accepted or the appeal window expired. Never blocked by
         pause: settlement only releases funds under rules already agreed.
         """
-        milestone = self._load_milestone(milestone_id)
+        milestone = self._load_milestone(u256(milestone_id))
         agreement = self._load_agreement(u256(milestone["agreement_id"]))
         if milestone["status"] == "judged":
             both_accepted = (milestone["client_accepted"]
@@ -1114,22 +1127,22 @@ class VerdictEscrow(gl.Contract):
     # -- views (JSON strings: precise amounts, frontend-friendly) --------------
 
     @gl.public.view
-    def get_agreement(self, agreement_id: u256) -> str:
-        return json.dumps(self._load_agreement(agreement_id), sort_keys=True)
+    def get_agreement(self, agreement_id: int) -> dict:
+        return self._load_agreement(u256(agreement_id))
 
     @gl.public.view
-    def get_milestone(self, milestone_id: u256) -> str:
-        return json.dumps(self._load_milestone(milestone_id), sort_keys=True)
+    def get_milestone(self, milestone_id: int) -> dict:
+        return self._load_milestone(u256(milestone_id))
 
     @gl.public.view
-    def get_agreement_milestones(self, agreement_id: u256) -> str:
-        agreement = self._load_agreement(agreement_id)
+    def get_agreement_milestones(self, agreement_id: int) -> list:
+        agreement = self._load_agreement(u256(agreement_id))
         records = [self._load_milestone(u256(mid))
                    for mid in agreement["milestone_ids"]]
-        return json.dumps(records, sort_keys=True)
+        return records
 
     @gl.public.view
-    def get_reputation(self, party: str) -> str:
+    def get_reputation(self, party: str) -> dict:
         address = _parse_address(party, "party")
         record = self._load_reputation(address)
         settled = record["as_freelancer"]["settled"]
@@ -1137,11 +1150,11 @@ class VerdictEscrow(gl.Contract):
         record["as_freelancer"]["average_score"] = (
             record["as_freelancer"]["score_points"] // settled
             if settled > 0 else 0)
-        return json.dumps(record, sort_keys=True)
+        return record
 
     @gl.public.view
-    def get_platform_stats(self) -> str:
-        return json.dumps({
+    def get_platform_stats(self) -> dict:
+        return {
             "owner": str(self.owner),
             "paused": self.paused,
             "agreements": int(self.agreement_count),
@@ -1152,12 +1165,12 @@ class VerdictEscrow(gl.Contract):
             "total_paid": str(self.total_paid),
             "total_refunded": str(self.total_refunded),
             "total_bonds_forfeited": str(self.total_bonds_forfeited),
-        }, sort_keys=True)
+        }
 
     @gl.public.view
-    def get_config(self) -> str:
+    def get_config(self) -> dict:
         """Every constant a frontend needs to drive the full lifecycle."""
-        return json.dumps({
+        return {
             "appeal_window_seconds": APPEAL_WINDOW_SECONDS,
             "appeal_bond_bps": APPEAL_BOND_BPS,
             "appeal_min_improvement": APPEAL_MIN_IMPROVEMENT,
@@ -1174,17 +1187,17 @@ class VerdictEscrow(gl.Contract):
                 "submit_evidence", "judge", "accept_verdict|appeal",
                 "rejudge (if appealed)", "finalize",
             ],
-        }, sort_keys=True)
+        }
 
     @gl.public.view
-    def preview_payout(self, amount: u256, score: u256) -> str:
+    def preview_payout(self, amount: int, score: int) -> dict:
         """Deterministic payout preview so UIs never reimplement the maths."""
         score_int = int(score)
         if score_int < 0 or score_int > 100:
             _fail("score must be 0-100")
         pay, refund = _split_payout(int(amount), score_int)
-        return json.dumps({
+        return {
             "amount": str(int(amount)), "score": score_int,
             "tier": _payout_tier(score_int), "pay": str(pay),
             "refund": str(refund), "appeal_bond": str(_appeal_bond(int(amount))),
-        }, sort_keys=True)
+        }

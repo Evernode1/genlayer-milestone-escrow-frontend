@@ -159,7 +159,7 @@ python3 -m unittest discover -s tests -p "test_verdict_escrow.py" -v
 
 Keep the root `verdict_escrow.py` byte-identical to
 `contract/verdict_escrow.py` whenever the contract changes. The contract pins
-its runner on the first line (`# { "Depends": "py-genlayer:test" }`), uses
+its runner on the first line (`# { "Depends": "py-genlayer:1jb45aa8ynh2a9c9xn3b7qqh8sm5q93hwfp7jqmwsfhh8jpz09h6" }`), uses
 GenVM-safe storage types only (`u256`, `TreeMap`, `Address`, `str`, `bool`),
 and has no dependencies and no constructor arguments, so Studio deployment is
 one paste. After deploying, update the **TBD** contract address above and in
