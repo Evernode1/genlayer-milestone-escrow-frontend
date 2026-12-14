@@ -1,0 +1,17 @@
+# gltest (genlayer-test) configuration — Studio Mode.
+# Run gltest from the repository root; paths below are repo-root relative.
+# Direct Mode tests need no config: pytest tests/gltest/test_verdict_escrow_direct.py
+networks:
+  default: studionet
+
+  localnet:
+    url: "http://127.0.0.1:4000/api"
+    leader_only: false
+
+  studio_devnet: {}  # pre-configured, accounts auto-generated
+
+  studionet: {}  # pre-configured, accounts auto-generated (testnet only)
+
+paths:
+  contracts: "contract"
+  artifacts: "artifacts"

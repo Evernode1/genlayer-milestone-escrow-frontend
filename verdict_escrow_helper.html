@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VerdictEscrow — contract helper</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 760px; padding: 0 1rem; line-height: 1.55; color: #1a1a2e; }
+  code { background: #f0f0f5; padding: .1rem .35rem; border-radius: 4px; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { border: 1px solid #ddd; padding: .45rem .6rem; text-align: left; vertical-align: top; }
+  .tbd { color: #b45309; font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>VerdictEscrow</h1>
+<p>AI-judged milestone escrow on GenLayer: funds are escrowed on-chain, a weighted acceptance rubric is locked before funding, validators fetch live evidence and score it criterion-by-criterion, and payout is proportional to the score — with a bonded appeal to a fresh jury.</p>
+<p><strong>Network:</strong> GenLayer Studionet (testnet)<br>
+<strong>Contract address:</strong> <span class="tbd">TBD</span> — to be filled in after deployment.<br>
+<strong>Source:</strong> <code>contract/verdict_escrow.py</code> (identical copy at repository root: <code>verdict_escrow.py</code>). No constructor arguments.</p>
+<p>
+  <a href="https://studio.genlayer.com" target="_blank" rel="noreferrer">GenLayer Studio</a> ·
+  <a href="#" aria-disabled="true">Block explorer</a> <span class="tbd">(link TBD once the contract is deployed)</span>
+</p>
+<h2>Write functions</h2>
+<table><tr><th>Function</th><th>Purpose</th></tr>
+<tr><td><code>create_agreement(freelancer, title, description) → u256</code></td><td>Client opens an agreement; returns its id.</td></tr>
+<tr><td><code>add_milestone(agreement_id, title, spec, amount, rubric_json) → u256</code></td><td>Client adds a milestone; spec + weighted rubric (1–8 criteria, weights sum to 100) lock forever.</td></tr>
+<tr><td><code>fund_milestone(milestone_id) [payable]</code></td><td>Client escrows exactly the milestone amount.</td></tr>
+<tr><td><code>submit_evidence(milestone_id, evidence_urls_json, evidence_note)</code></td><td>Freelancer submits 1–5 public https evidence URLs; re-callable before judging.</td></tr>
+<tr><td><code>judge(milestone_id)</code></td><td>Anyone: validators fetch evidence live and score each criterion → verdict + appeal deadline.</td></tr>
+<tr><td><code>accept_verdict(milestone_id)</code></td><td>A party waives appeal; both waivers unlock immediate settlement.</td></tr>
+<tr><td><code>appeal(milestone_id, reason) [payable]</code></td><td>Either party, once, posting exactly a 5% bond.</td></tr>
+<tr><td><code>rejudge(milestone_id)</code></td><td>Anyone: fresh jury re-scores; bond outcome decided.</td></tr>
+<tr><td><code>finalize(milestone_id)</code></td><td>Anyone: proportional payout + refund + bond disposition + reputation.</td></tr>
+<tr><td><code>cancel_milestone(milestone_id) / cancel_agreement(agreement_id)</code></td><td>Pre-submission exits; funded escrow refunds to the client.</td></tr>
+<tr><td><code>pause() / unpause()</code></td><td>Owner only; blocks new work, never finalize/cancel, so funds cannot be trapped.</td></tr>
+</table>
+<h2>View functions</h2>
+<table><tr><th>Function</th><th>Returns</th></tr>
+<tr><td><code>get_agreement(id) / get_milestone(id)</code></td><td>JSON record for one agreement / milestone.</td></tr>
+<tr><td><code>get_agreement_milestones(id)</code></td><td>JSON list of the agreement's milestones.</td></tr>
+<tr><td><code>get_reputation(party)</code></td><td>JSON reputation record for an address.</td></tr>
+<tr><td><code>get_platform_stats()</code></td><td>JSON platform totals.</td></tr>
+<tr><td><code>get_config()</code></td><td>JSON constants a frontend needs (tolerances, tiers, limits).</td></tr>
+<tr><td><code>preview_payout(amount, score)</code></td><td>JSON deterministic payout split preview.</td></tr>
+</table>
+<p>Full documentation: <code>README.md</code> · Design rationale: <code>DECISIONS.md</code></p>
+</body>
+</html>
