@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  CONTRACT_ADDRESS, IS_LIVE, appealBondWei, chain, connectWallet, fetchLiveState,
+  CONTRACT_ADDRESS, IS_LIVE, appealBondWei, chain, connectWallet, disconnectWallet, ensureStudionet, fetchLiveState, getWalletState, onWalletChange,
   fetchPayoutPreview, fetchReputation, fmtGen, fmtWei, parseGen, shortAddr, weiToGen,
   type TxProgress,
 } from './lib/chain';
@@ -165,6 +165,12 @@ export default function App() {
   const [loading, setLoading] = useState(IS_LIVE);
   const [error, setError] = useState('');
   const [wallet, setWallet] = useState('');
+  const [walletChain, setWalletChain] = useState<number | null>(null);
+  const syncWallet = useCallback(async () => {
+    const st = await getWalletState().catch(() => null);
+    setWallet(st?.address ?? ''); setWalletChain(st?.chainId ?? null);
+  }, []);
+  useEffect(() => { if (IS_LIVE) { void syncWallet(); return onWalletChange(() => void syncWallet()); } }, [syncWallet]);
   const [demoRole, setDemoRole] = useState<Role>('client');
   const [selectedId, setSelectedId] = useState<number>(IS_LIVE ? 0 : 1);
   const [openMilestone, setOpenMilestone] = useState<number>(2);
@@ -182,6 +188,14 @@ export default function App() {
   const [createForm, setCreateForm] = useState({ freelancer: IS_LIVE ? '' : DEMO_FREELANCER, title: '', description: '' });
   const [createMilestones, setCreateMilestones] = useState<MilestoneInput[]>([emptyMilestone()]);
   const txSeq = useRef(0);
+  const [route, setRoute] = useState(() => window.location.hash.replace('#/','') || 'home');
+  useEffect(() => {
+    const onHash = () => { setRoute(window.location.hash.replace('#/','') || 'home'); window.scrollTo({top:0}); };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+  useEffect(()=>{ if(route==='add-milestone') setShowAddMilestone(true); },[route]);
+
 
   useEffect(() => {
     const t = setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 1000);
@@ -378,7 +392,7 @@ export default function App() {
           setSelectedId(nextAgreementId); setOpenMilestone(milestones[0]?.id ?? 0);
         });
       if (IS_LIVE) setSelectedId(nextAgreementId);
-      document.getElementById('agreements')?.scrollIntoView({ behavior: 'smooth' });
+      window.location.hash = '#/agreements';
     },
     pauseToggle: () => runTx(stats?.paused ? 'unpause()' : 'pause()',
       (p) => (stats?.paused ? chain.unpause(wallet, p) : chain.pause(wallet, p)),
@@ -408,16 +422,24 @@ export default function App() {
   return (
     <div className="app">
       <header className="topbar">
-        <a className="brand" href="#top"><span className="logo">V</span> Verdict<b>Escrow</b></a>
-        <nav>
-          <a href="#dashboard">Dashboard</a><a href="#agreements">Agreements</a>
-          <a href="#create">Create</a><a href="#how">How judging works</a><a href="#deploy">Deploy</a>
-        </nav>
+        <a className="brand" href="#/home"><span className="logo">V</span> Verdict<b>Escrow</b></a>
+        <nav>{[['home','Home'],['dashboard','Dashboard'],['create','Create Agreement'],['add-milestone','Add Milestone'],['fund','Fund'],['evidence','Submit Evidence'],['judge','Judge'],['appeal','Appeal'],['finalize','Finalize / Settle'],['reputation','Reputation'],['stats','Stats']].map(([r,label])=>(
+          <a key={r} href={`#/${r}`} className={route===r?'active':''}>{label}</a>))}</nav>
         {IS_LIVE ? (
-          <button className="primary" disabled={!!busy} onClick={() =>
-            connectWallet().then(setWallet).catch((e) => setError(e instanceof Error ? e.message : String(e)))}>
-            {wallet ? shortAddr(wallet) : 'Connect wallet'}
-          </button>
+          wallet ? (
+            <span className="wallet-box">
+              <span className={`wallet-pill ${walletChain === 61999 ? '' : 'wrong'}`} title={wallet}>
+                ● {shortAddr(wallet)} · {walletChain === 61999 ? 'GenLayer Studionet' : `Wrong network (${walletChain ?? '?'})`}
+              </span>
+              {walletChain !== 61999 && <button className="ghost" onClick={() => ensureStudionet().then(syncWallet).catch((e) => setError(e instanceof Error ? e.message : String(e)))}>Switch to Studionet</button>}
+              <button className="ghost" onClick={() => void disconnectWallet().then(() => { setWallet(''); setWalletChain(null); })}>Disconnect</button>
+            </span>
+          ) : (
+            <button className="primary" disabled={!!busy} onClick={() =>
+              connectWallet().then(syncWallet).catch((e) => setError(e instanceof Error ? e.message : String(e)))}>
+              Connect MetaMask / Wallet
+            </button>
+          )
         ) : (
           <label className="role-switch">Act as
             <select value={demoRole} onChange={(e) => setDemoRole(e.target.value as Role)}>
@@ -440,8 +462,8 @@ export default function App() {
         {stats?.paused && <span className="paused-tag">Contract paused — finalize/cancel still work, funds cannot be trapped.</span>}
       </div>
 
-      <main id="top">
-        <section className="hero">
+      <main id="top" data-route={route}>
+        <section className="hero" data-pages="home">
           <p className="eyebrow">GenLayer Intelligent Contract · Studionet · Equivalence Principle</p>
           <h1>Escrow that can actually <span className="grad">judge the work.</span></h1>
           <p className="lede">A client won’t pay before work is proven; a freelancer won’t work before payment is
@@ -450,20 +472,24 @@ export default function App() {
             criterion by criterion. Payout is proportional to the verdict, with a bonded appeal to a fresh jury.
             No platform custody, no human arbiter, no admin key that can move funds.</p>
           <div className="hero-cta">
-            <a className="primary btn" href="#create">Create an agreement</a>
-            <a className="ghost btn" href="#how">How equivalence judging works</a>
+            <a className="primary btn" href="#/create">Create an agreement</a>
+            <a className="ghost btn" href="#/dashboard">Open dashboard</a>
           </div>
           <ol className="lifecycle-strip">
             {['create_agreement', 'add_milestone', 'fund_milestone (exact)', 'submit_evidence', 'judge', 'accept_verdict / appeal (5% bond)', 'rejudge', 'finalize'].map((s, i) => (
               <li key={s}><span>{i + 1}</span>{s}</li>
             ))}
           </ol>
+          <div className="feature-grid">
+            {[['create','Create Agreement','Lock parties, title and milestones with weighted rubrics.'],['fund','Fund Escrow','Client funds each milestone with the exact GEN amount.'],['evidence','Submit Evidence','Freelancer files live evidence URLs for validators.'],['judge','AI Judge','Validators fetch evidence and score every criterion.'],['appeal','Bonded Appeal','5% bond, fresh jury, final re-judgement.'],['finalize','Finalize / Settle','Proportional payout and refund in one transaction.'],['reputation','Reputation','On-chain track record for clients and freelancers.'],['stats','Platform Stats','Escrowed, paid, refunded and appeal analytics.']].map(([r,t,d])=>(
+              <a key={r} className="feature-card" href={`#/${r}`}><b>{t}</b><span>{d}</span></a>))}
+          </div>
         </section>
 
         {error && <div className="alert" role="alert">{error}<button onClick={() => setError('')} aria-label="Dismiss">×</button></div>}
         {loading && <p className="muted pad">Reading contract state from Studionet…</p>}
 
-        <section id="dashboard" className="section">
+        <section id="dashboard" className="section" data-pages="home dashboard stats">
           <div className="row-between">
             <h2>Platform dashboard {IS_LIVE ? <span className="pill live-pill">live · get_platform_stats()</span> : <span className="pill demo-pill">demo data</span>}</h2>
             <div className="row-gap">
@@ -493,7 +519,20 @@ export default function App() {
           </p>
         </section>
 
-        <section id="agreements" className="section">
+        {['add-milestone','fund','evidence','judge','appeal','finalize','reputation'].includes(route) && (
+          <div className="page-head"><h2>{{'add-milestone':'Add Milestone',fund:'Fund Milestone',evidence:'Submit Evidence',judge:'Judge Milestone',appeal:'Appeal Verdict',finalize:'Finalize / Settle',reputation:'Reputation'}[route]}</h2>
+          <p>Select an agreement and milestone below — only the actions for this step are shown. Every button calls the deployed VerdictEscrow contract directly.</p></div>
+        )}
+        {route==='stats' && stats && (
+          <div className="chart-card"><h2>Platform Stats</h2>
+            {([['Escrowed',stats.total_escrowed],['Paid to freelancers',stats.total_paid],['Refunded to clients',stats.total_refunded],['Bonds forfeited',stats.total_bonds_forfeited]] as const).map(([label,val])=>{
+              const max=Math.max(1,...[stats.total_escrowed,stats.total_paid,stats.total_refunded,stats.total_bonds_forfeited].map((x)=>Number(BigInt(x)/10n**12n)));
+              const cur=Number(BigInt(val)/10n**12n);
+              return (<div className="chart-row" key={label}><span>{label}</span><div className="chart-bar"><i style={{width:`${Math.max(2,(cur/max)*100)}%`}}/></div><b>{fmtWei(val)} GEN</b></div>);})}
+            <p className="muted small">{stats.agreements} agreements · {stats.milestones} milestones · {stats.settled} settled · {stats.appeals} appeals — read live from get_platform_stats().</p>
+          </div>
+        )}
+        <section id="agreements" className="section" data-pages="agreements add-milestone fund evidence judge appeal finalize reputation">
           <h2>Agreements</h2>
           <div className="toolbar">
             <input placeholder="Search title, description, address…" value={search} onChange={(e) => setSearch(e.target.value)} />
@@ -601,22 +640,22 @@ export default function App() {
                           <div className="actions">
                             {m.status === 'draft' && (
                               <button className="primary" disabled={!!busy || role !== 'client'} title={role !== 'client' ? 'Only the client can fund' : ''}
-                                onClick={() => void act.fund(selected, m)}>Fund exactly {fmtWei(m.amount)} GEN</button>
+                                data-action="fund" onClick={() => void act.fund(selected, m)}>Fund exactly {fmtWei(m.amount)} GEN</button>
                             )}
                             {m.status === 'submitted' && (
-                              <button className="primary" disabled={!!busy} onClick={() => void act.judge(selected, m)}>
+                              <button data-action="judge" className="primary" disabled={!!busy} onClick={() => void act.judge(selected, m)}>
                                 Judge — validators fetch evidence live</button>
                             )}
                             {m.status === 'judged' && (
-                              <button className="primary" disabled={!!busy || role === 'keeper'} onClick={() => act.accept(selected, m)}>
+                              <button data-action="finalize" className="primary" disabled={!!busy || role === 'keeper'} onClick={() => act.accept(selected, m)}>
                                 Accept verdict as {role === 'keeper' ? 'party' : role} (waive appeal)</button>
                             )}
                             {m.status === 'appealed' && (
-                              <button className="primary" disabled={!!busy} onClick={() => void act.rejudge(selected, m)}>
+                              <button data-action="appeal judge" className="primary" disabled={!!busy} onClick={() => void act.rejudge(selected, m)}>
                                 Rejudge — fresh jury, final</button>
                             )}
                             {(m.status === 'judged' || m.status === 'final_judged') && (
-                              <button className={canFinalize ? 'primary' : 'ghost'} disabled={!!busy || !canFinalize}
+                              <button data-action="finalize" className={canFinalize ? 'primary' : 'ghost'} disabled={!!busy || !canFinalize}
                                 title={canFinalize ? '' : 'Locked until both accept or the appeal window closes'}
                                 onClick={() => void act.finalize(selected, m)}>
                                 Finalize & settle proportionally</button>
@@ -632,7 +671,7 @@ export default function App() {
                           )}
 
                           {(m.status === 'funded' || m.status === 'submitted') && (
-                            <form className="inline-form" onSubmit={(e) => { e.preventDefault(); act.evidence(selected, m); }}>
+                            <form data-action="evidence" className="inline-form" onSubmit={(e) => { e.preventDefault(); act.evidence(selected, m); }}>
                               <b>{m.status === 'submitted' ? 'Update evidence (pre-judgement)' : 'Submit evidence'} — freelancer only</b>
                               <textarea rows={3} placeholder={'1–5 public https URLs, one per line\ne.g. https://github.com/org/repo/pull/12'}
                                 value={(evidence[m.id] ?? { urls: m.evidence_urls.join('\n'), note: m.evidence_note }).urls}
@@ -648,7 +687,7 @@ export default function App() {
                           )}
 
                           {m.status === 'judged' && windowOpen && !bothAccepted && (
-                            <form className="inline-form" onSubmit={(e) => { e.preventDefault(); act.appeal(selected, m); }}>
+                            <form data-action="appeal" className="inline-form" onSubmit={(e) => { e.preventDefault(); act.appeal(selected, m); }}>
                               <b>Appeal once — exact 5% bond ({fmtWei(appealBondWei(m.amount))} GEN)</b>
                               <span className="muted small">Fresh jury re-scores the same evidence. Bond refunded only if the
                                 score moves ≥ {config.appeal_min_improvement} points in your favour; otherwise it forfeits to the counterparty.</span>
@@ -687,7 +726,7 @@ export default function App() {
           </div>
         </section>
 
-        <section id="create" className="section">
+        <section id="create" className="section" data-pages="create">
           <h2>Create agreement {IS_LIVE ? '' : <span className="pill demo-pill">demo — simulated</span>}</h2>
           <p className="muted">One flow, real contract calls in order: <code>create_agreement(freelancer, title, description)</code>,
             then <code>add_milestone(agreement_id, title, spec, amount, rubric_json)</code> per milestone.
@@ -721,7 +760,7 @@ export default function App() {
           </div>
         </section>
 
-        <section className="section" aria-label="Transaction log">
+        <section className="section" aria-label="Transaction log" data-pages="dashboard stats">
           <h2>Transaction lifecycle {IS_LIVE ? '' : <span className="pill demo-pill">demo actions, no hashes</span>}</h2>
           {txs.length === 0
             ? <p className="muted">Every action above appears here with its stage — signing → submitted (hash) → accepted → finalized.
@@ -743,7 +782,7 @@ export default function App() {
             )}
         </section>
 
-        <section id="how" className="section">
+        <section id="how" className="section" data-pages="home">
           <h2>How judging works — and why it needs GenLayer</h2>
           <div className="how-grid">
             {[
@@ -763,7 +802,7 @@ export default function App() {
             why payout is proportional rather than all-or-nothing.</p>
         </section>
 
-        <section id="deploy" className="section deploy">
+        <section id="deploy" className="section deploy" data-pages="home">
           <h2>Deploy this app on Vercel (live demo in ~2 minutes)</h2>
           <ol className="deploy-steps">
             <li><b>Deploy the contract</b> — paste <code>contract/verdict_escrow.py</code> into
