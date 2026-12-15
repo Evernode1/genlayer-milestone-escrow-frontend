@@ -72,7 +72,11 @@ class _Wallet:
 #   * Rubric, spec and amount are locked once a milestone is funded; the
 #     owner cannot move funds, edit a rubric, or override a verdict. The
 #     owner's only power is pause, and pause deliberately does NOT block
-#     finalize() or cancel(), so pausing can never trap escrowed funds.
+#     judge(), appeal(), rejudge(), accept_verdict(), finalize() or
+#     cancel() for existing milestones, so pausing can never trap
+#     escrowed funds or an appeal bond. Pause only stops new work
+#     (create_agreement / add_milestone / fund_milestone /
+#     submit_evidence).
 #   * Evidence is fetched, never trusted: fetched pages and party-supplied
 #     text are wrapped in explicit UNTRUSTED delimiters (with delimiter
 #     markers stripped from the content itself), the prompt instructs the
@@ -620,7 +624,7 @@ class VerdictEscrow(gl.Contract):
         if value > 0:
             _Wallet(to).emit_transfer(value=u256(value))
 
-    # -- owner: pause only; pause never traps funds --------------------------
+    # -- owner: pause only new work; never traps existing milestones -------
 
     @gl.public.write
     def pause(self) -> None:
@@ -949,7 +953,8 @@ class VerdictEscrow(gl.Contract):
         The verdict is recorded but funds stay escrowed for the appeal
         window; see accept_verdict / appeal / finalize.
         """
-        self._require_not_paused()
+        # Not blocked by pause: existing milestones must always be
+        # judgeable, otherwise submitted funds would be trapped.
         milestone = self._load_milestone(u256(milestone_id))
         if milestone["status"] != "submitted":
             _fail("milestone is not awaiting judgement")
@@ -985,8 +990,11 @@ class VerdictEscrow(gl.Contract):
 
     @gl.public.write.payable
     def appeal(self, milestone_id: int, reason: str) -> None:
-        """Appeal a verdict once, posting a bond of exactly 5% of amount."""
-        self._require_not_paused()
+        """Appeal a verdict once, posting a bond of exactly 5% of amount.
+
+        Not blocked by pause: a party's appeal right on an existing
+        milestone must survive an owner pause.
+        """
         milestone = self._load_milestone(u256(milestone_id))
         agreement = self._load_agreement(u256(milestone["agreement_id"]))
         if milestone["status"] != "judged":
@@ -1021,8 +1029,11 @@ class VerdictEscrow(gl.Contract):
         The new verdict is final (no second appeal). Bond disposition is
         decided here and executed in finalize(): refunded to the appellant
         only if the score moved >= 5 points in their favour.
+
+        Not blocked by pause: after an appeal bond is posted, rejudge
+        must always be callable or principal + bond would be trapped
+        until the owner unpauses.
         """
-        self._require_not_paused()
         milestone = self._load_milestone(u256(milestone_id))
         if milestone["status"] != "appealed":
             _fail("milestone is not awaiting re-judgement")

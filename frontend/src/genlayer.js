@@ -3,7 +3,18 @@ import { studionet, localnet, testnetAsimov } from "genlayer-js/chains";
 import { TransactionStatus } from "genlayer-js/types";
 import { withProviderAsWindowEthereum } from "./wallet.js";
 
-export const ADDRESS = import.meta.env.VITE_CONTRACT_ADDRESS || "";
+// Current Studionet deployment (pause-fix redeploy, 2026-12-15): judge/
+// appeal/rejudge stay callable for existing milestones while paused.
+// VITE_CONTRACT_ADDRESS may override, except the deprecated pre-fix
+// deployment below, which is migrated to the current address so a stale
+// Vercel env var cannot point the live app at the old contract.
+const DEFAULT_ADDRESS = "0x835611B0332E316E9892b3C0b85dbE2bBA380142";
+const DEPRECATED_ADDRESS = "0x96E7046Cb75612a94444Ab3765254a3FC90C790B";
+const envAddress = import.meta.env.VITE_CONTRACT_ADDRESS || "";
+export const ADDRESS =
+  envAddress && envAddress.toLowerCase() !== DEPRECATED_ADDRESS.toLowerCase()
+    ? envAddress
+    : DEFAULT_ADDRESS;
 const NET = import.meta.env.VITE_GENLAYER_NETWORK || "studionet";
 export const NETWORK = NET;
 const baseChain = { studionet, localnet, testnetAsimov }[NET] || studionet;

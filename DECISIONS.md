@@ -80,8 +80,8 @@ silence.
 
 ## 7. Pause that cannot trap funds
 
-**Decision.** The owner can pause new work only. `finalize()` and cancels
-keep working while paused, and the owner has no other power — no admin key
+**Decision.** The owner can pause new work only (`create_agreement`/`add_milestone`/`fund_milestone`/`submit_evidence`). `judge()`, `appeal()`, `rejudge()`, `accept_verdict()`, `finalize()` and cancels for existing milestones
+keep working while paused — in particular, pausing after an appeal bond is posted cannot trap principal + bond — and the owner has no other power — no admin key
 can release, redirect, or re-score funds.
 
 ## 8. Prompt-injection and SSRF guards

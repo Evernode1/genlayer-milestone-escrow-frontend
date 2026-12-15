@@ -18,7 +18,7 @@ re-score funds.
 | | |
 | --- | --- |
 | Network | GenLayer Studionet (testnet) |
-| Contract address | **TBD** — to be filled in after deployment |
+| Contract address | `0x835611B0332E316E9892b3C0b85dbE2bBA380142` ([Explorer](https://explorer-studio.genlayer.com/address/0x835611B0332E316E9892b3C0b85dbE2bBA380142) · [Studio](https://studio.genlayer.com/?import-contract=0x835611B0332E316E9892b3C0b85dbE2bBA380142)) |
 | Contract source | `contract/verdict_escrow.py` (identical copy at the repository root: `verdict_escrow.py`) |
 | Constructor arguments | None |
 | Helper page | `verdict_escrow_helper.html` (static function list + Studio/explorer links) |
@@ -83,7 +83,7 @@ deterministic zero ("unverifiable"), not an LLM opinion.
 | `finalize(milestone_id: u256)` | anyone | — | Payout + refund + bond + reputation → `settled` |
 | `cancel_milestone(milestone_id: u256)` | either party | — | Pre-submission cancel; escrow refunds to client |
 | `cancel_agreement(agreement_id: u256)` | client | — | Cancels while nothing is past submission |
-| `pause()` / `unpause()` | owner | — | Blocks new work only; never traps funds |
+| `pause()` / `unpause()` | owner | — | Blocks new work only; judge/appeal/rejudge/finalize/cancel on existing milestones stay callable, never traps funds or appeal bonds |
 
 ### View (all return JSON strings; amounts are decimal strings)
 

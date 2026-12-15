@@ -89,6 +89,11 @@ class _State:
 STATE = _State()
 
 
+def _as_dict(value):
+    return json.loads(value) if isinstance(value, str) else value
+
+
+
 def _render(url, mode="text"):
     STATE.render_calls.append((url, mode))
     queue = STATE.renders.get(url, [])
@@ -146,8 +151,23 @@ class _MessageRaw(dict):
         return super().__getitem__(key)
 
 
+class _Contract:
+    # GenVM initialises TreeMap storage fields; mirror that in the stub.
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        orig_init = cls.__init__
+
+        def __init__(self, *args, **kw):
+            for name, ann in getattr(cls, "__annotations__", {}).items():
+                if ann is TreeMap:
+                    setattr(self, name, TreeMap())
+            orig_init(self, *args, **kw)
+
+        cls.__init__ = __init__
+
+
 gl = types.SimpleNamespace(
-    Contract=object,
+    Contract=_Contract,
     message=_Message(),
     message_raw=_MessageRaw(),
     public=types.SimpleNamespace(write=_write, view=lambda fn: fn),
@@ -157,6 +177,8 @@ gl = types.SimpleNamespace(
         web=types.SimpleNamespace(render=_render),
         exec_prompt=_exec_prompt),
     get_contract_at=lambda addr: _TransferTarget(addr),
+    evm=types.SimpleNamespace(
+        contract_interface=lambda cls: (lambda addr: _TransferTarget(addr))),
 )
 
 _stub = types.ModuleType("genlayer")
@@ -238,7 +260,7 @@ class VerdictEscrowTest(unittest.TestCase):
         return agreement_id, milestone_id
 
     def milestone(self, milestone_id):
-        return json.loads(self.contract.get_milestone(u256(milestone_id)))
+        return _as_dict(self.contract.get_milestone(u256(milestone_id)))
 
     # -- happy path ------------------------------------------------------------
     def test_full_lifecycle_proportional_payout_and_reputation(self):
@@ -262,20 +284,20 @@ class VerdictEscrowTest(unittest.TestCase):
         record = self.milestone(milestone_id)
         self.assertEqual((record["status"], record["paid"],
                           record["refunded"]), ("settled", "860", "140"))
-        agreement = json.loads(
+        agreement = _as_dict(
             self.contract.get_agreement(u256(agreement_id)))
         self.assertEqual(agreement["status"], "completed")
 
-        rep = json.loads(self.contract.get_reputation(FREELANCER))
+        rep = _as_dict(self.contract.get_reputation(FREELANCER))
         self.assertEqual(rep["as_freelancer"]["settled"], 1)
         self.assertEqual(rep["as_freelancer"]["average_score"], 86)
         self.assertEqual(rep["as_freelancer"]["accepted"], 1)
         self.assertEqual(rep["as_freelancer"]["earned"], "860")
-        rep_c = json.loads(self.contract.get_reputation(CLIENT))
+        rep_c = _as_dict(self.contract.get_reputation(CLIENT))
         self.assertEqual(rep_c["as_client"]["funded"], "1000")
         self.assertEqual(rep_c["as_client"]["refunded"], "140")
 
-        stats = json.loads(self.contract.get_platform_stats())
+        stats = _as_dict(self.contract.get_platform_stats())
         self.assertEqual((stats["settled"], stats["total_paid"],
                           stats["total_refunded"]), (1, "860", "140"))
         with self.assertRaises(_UserError):  # no double settlement
@@ -295,10 +317,10 @@ class VerdictEscrowTest(unittest.TestCase):
         self.contract.add_milestone(
             u256(a2), "Other work", "Deliver the described work completely.",
             u256(700), RUBRIC)
-        records = json.loads(
+        records = _as_dict(
             self.contract.get_agreement_milestones(u256(a1)))
         self.assertEqual([r["id"] for r in records], ids)
-        stats = json.loads(self.contract.get_platform_stats())
+        stats = _as_dict(self.contract.get_platform_stats())
         self.assertEqual((stats["agreements"], stats["milestones"]), (2, 3))
 
     def test_evidence_can_be_updated_before_judging(self):
@@ -329,9 +351,9 @@ class VerdictEscrowTest(unittest.TestCase):
         self.contract.finalize(u256(milestone_id))  # immediate, no window
         self.assertEqual(STATE.transfers, [(FREELANCER, 800), (CLIENT, 200),
                                            (FREELANCER, 50)])
-        rep = json.loads(self.contract.get_reputation(FREELANCER))
+        rep = _as_dict(self.contract.get_reputation(FREELANCER))
         self.assertEqual(rep["as_freelancer"]["appeals_won"], 1)
-        rep_c = json.loads(self.contract.get_reputation(CLIENT))
+        rep_c = _as_dict(self.contract.get_reputation(CLIENT))
         self.assertEqual(rep_c["as_client"]["appeals_lost"], 1)
 
     def test_failed_appeal_forfeits_bond_to_counterparty(self):
@@ -345,7 +367,7 @@ class VerdictEscrowTest(unittest.TestCase):
         self.contract.finalize(u256(milestone_id))
         self.assertEqual(STATE.transfers, [(FREELANCER, 780), (CLIENT, 220),
                                            (FREELANCER, 50)])
-        stats = json.loads(self.contract.get_platform_stats())
+        stats = _as_dict(self.contract.get_platform_stats())
         self.assertEqual(stats["total_bonds_forfeited"], "50")
         self.assertEqual(stats["appeals"], 1)
 
@@ -426,6 +448,33 @@ class VerdictEscrowTest(unittest.TestCase):
         as_sender(STRANGER)
         self.contract.finalize(u256(milestone_id))  # settlement still works
         self.assertEqual(self.milestone(milestone_id)["status"], "settled")
+
+    def test_pause_never_blocks_judge_appeal_rejudge_existing(self):
+        # Steward regression: owner pauses after submission / appeal bond;
+        # judge, appeal and rejudge on existing milestones must still run
+        # so principal + bond can never be trapped until unpause.
+        _, milestone_id = self.submitted()
+        as_sender(OWNER)
+        self.contract.pause()
+        queue_jury([50, 50])
+        as_sender(STRANGER)
+        self.contract.judge(u256(milestone_id))  # judge while paused
+        self.assertEqual(self.milestone(milestone_id)["status"], "judged")
+        as_sender(FREELANCER, 50)
+        self.contract.appeal(
+            u256(milestone_id),
+            "The deployed pagination was overlooked by the jury.")
+        self.assertEqual(self.milestone(milestone_id)["status"], "appealed")
+        # Still paused with bond posted: rejudge + finalize must settle.
+        queue_jury([80, 80])
+        as_sender(STRANGER)
+        self.contract.rejudge(u256(milestone_id))
+        self.assertEqual(self.milestone(milestone_id)["status"],
+                         "final_judged")
+        self.contract.finalize(u256(milestone_id))
+        self.assertEqual(self.milestone(milestone_id)["status"], "settled")
+        self.assertEqual(STATE.transfers, [(FREELANCER, 800), (CLIENT, 200),
+                                           (FREELANCER, 50)])
 
     def test_agreement_validation(self):
         as_sender(CLIENT)
